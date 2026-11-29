@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Nayzo\JsonSchemaValidatorBundle\EventSubscriber;
 
 use Nayzo\JsonSchemaValidatorBundle\Configurator\ValidationSubscriberSupportInterface;
-use Nayzo\JsonSchemaValidatorBundle\Contract\JsonSchemaValidatorContract;
+use Nayzo\JsonSchemaValidatorBundle\Contract\JsonSchemaValidatorContractInterface;
 use Nayzo\JsonSchemaValidatorBundle\Validator\ValidatorFactory;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
@@ -13,8 +13,10 @@ abstract class AbstractJsonSchemaValidationEventSubscriber implements EventSubsc
 {
     protected ?ValidationSubscriberSupportInterface $validationSubscriberSupport = null;
 
-    public function __construct(protected ValidatorFactory $validatorFactory, protected JsonSchemaValidatorContract $validatorContract)
-    {
+    public function __construct(
+        protected readonly ValidatorFactory $validatorFactory,
+        protected readonly JsonSchemaValidatorContractInterface $validatorContract,
+    ) {
     }
 
     public function setValidationSubscriberSupport(ValidationSubscriberSupportInterface $validationSubscriberSupport): void
@@ -24,10 +26,6 @@ abstract class AbstractJsonSchemaValidationEventSubscriber implements EventSubsc
 
     protected function isValidationSupported(): bool
     {
-        if (null === $this->validationSubscriberSupport) {
-            return false;
-        }
-
-        return $this->validationSubscriberSupport->support();
+        return $this->validationSubscriberSupport?->support() ?? false;
     }
 }

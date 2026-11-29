@@ -1,0 +1,20 @@
+openapi: 3.0.3
+info:
+    title: Prefixed Orders API
+    version: '1.0'
+servers:
+    - url: /orders/0
+    - url: https://api.example.com/orders/42
+paths:
+    /orders/{id}:
+        get:
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                      type: integer
+                      minimum: 1
+            responses:
+                '200':
+                    description: Order found

@@ -10,6 +10,9 @@ use Symfony\Component\HttpKernel\KernelEvents;
 
 class JsonSchemaRequestValidationEventSubscriber extends AbstractJsonSchemaValidationEventSubscriber
 {
+    /**
+     * @return array<string, string>
+     */
     public static function getSubscribedEvents(): array
     {
         return [
@@ -19,11 +22,12 @@ class JsonSchemaRequestValidationEventSubscriber extends AbstractJsonSchemaValid
 
     public function onKernelController(ControllerEvent $event): void
     {
-        if ($event->getController() instanceof ErrorController) {
+        if (!$event->isMainRequest()) {
             return;
         }
 
-        if (!$this->isValidationSupported()) {
+        $controller = $event->getController();
+        if ($controller instanceof ErrorController || (\is_array($controller) && $controller[0] instanceof ErrorController) || !$this->isValidationSupported()) {
             return;
         }
 

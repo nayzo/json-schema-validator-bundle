@@ -1,0 +1,10 @@
+{
+    "openapi": "3.0.3",
+    "info": { "title": "Options API", "version": "1.0" },
+    "paths": {
+        "/orders": {
+            "options": { "responses": { "204": { "description": "Allowed methods" } } },
+            "trace": { "responses": { "204": { "description": "Trace response" } } }
+        }
+    }
+}

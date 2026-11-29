@@ -1,3 +1,0 @@
-services:
-
-    Nayzo\JsonSchemaValidatorBundle\Validator\ValidatorFactory: ~
