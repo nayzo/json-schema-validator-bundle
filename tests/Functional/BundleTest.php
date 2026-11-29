@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace Nayzo\JsonSchemaValidatorBundle\Tests\Functional;
 
 use Nayzo\JsonSchemaValidatorBundle\Exception\ValidationException;
+use Nayzo\JsonSchemaValidatorBundle\Tests\Functional\Fixtures\CountingValidatorFactory;
 use Nayzo\JsonSchemaValidatorBundle\Tests\Functional\Fixtures\TestKernel;
+use Nayzo\JsonSchemaValidatorBundle\Validator\ValidatorFactory;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
 
 final class BundleTest extends TestCase
 {
@@ -32,21 +38,54 @@ final class BundleTest extends TestCase
 
     public function testValidRequestAndResponseWithNamedSupportService(): void
     {
-        $response = $this->boot()->handle($this->orderRequest('{"quantity":2}'));
+        $kernel = $this->boot();
+        $factory = $this->observeValidation($kernel);
+        $response = $kernel->handle($this->orderRequest('{"quantity":2}'));
 
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('{"id":42}', $response->getContent());
+        self::assertSame(2, $factory->builds);
     }
 
     public function testInvalidRequestIsRejectedBeforeControllerAndItsErrorIsNotValidated(): void
     {
         $kernel = $this->boot();
+        $factory = $this->observeValidation($kernel);
         // The controller would return 404 if it ran. The contract only describes a 201 response.
         $response = $kernel->handle($this->orderRequest('{"quantity":"invalid value"}', '?result=missing'));
 
         self::assertSame(422, $response->getStatusCode());
         self::assertSame('application/json', $response->headers->get('Content-Type'));
         self::assertSame('{"error":{"message":"Request does not match the OpenAPI contract."}}', $response->getContent());
+        self::assertSame(1, $factory->builds);
+    }
+
+    public function testEarlyUnauthorizedResponseKeepsItsChallenge(): void
+    {
+        $kernel = $this->boot();
+        $factory = $this->observeValidation($kernel);
+        $kernel->getContainer()->get('event_dispatcher')->addListener(KernelEvents::REQUEST, static function (RequestEvent $event): void {
+            if ('order_create' === $event->getRequest()->attributes->get('_route')) {
+                $event->setResponse(new Response('Authentication required', 401, ['WWW-Authenticate' => 'Basic realm="Orders"']));
+            }
+        }, 16);
+
+        $response = $kernel->handle($this->orderRequest('{"quantity":2}'));
+
+        self::assertSame(401, $response->getStatusCode());
+        self::assertSame('Basic realm="Orders"', $response->headers->get('WWW-Authenticate'));
+        self::assertSame(0, $factory->builds);
+    }
+
+    public function testUndocumentedClientErrorReturnedByControllerIsValidated(): void
+    {
+        $kernel = $this->boot();
+        $factory = $this->observeValidation($kernel);
+        $response = $kernel->handle($this->orderRequest('{"quantity":2}', '?result=client_error'));
+
+        self::assertSame(500, $response->getStatusCode());
+        self::assertSame('{"error":{"message":"Response does not match the OpenAPI contract."}}', $response->getContent());
+        self::assertSame(2, $factory->builds);
     }
 
     public function testInvalidResponseIsAServerErrorEvenWithACustomRequestStatus(): void
@@ -95,6 +134,14 @@ final class BundleTest extends TestCase
         self::assertSame('{"id":"internal value"}', $response->getContent());
     }
 
+    public function testTaggedSupportServiceCanInheritItsClass(): void
+    {
+        $kernel = $this->boot(supportIds: [], useInheritedSupport: true);
+
+        self::assertSame(422, $kernel->handle($this->orderRequest('{}'))->getStatusCode());
+        self::assertSame(201, $kernel->handle($this->orderRequest('{"quantity":2}'))->getStatusCode());
+    }
+
     public function testDefaultSubscribersAreOptIn(): void
     {
         $kernel = $this->boot(['resources' => ['orders' => ['contract_file_path' => '%kernel.project_dir%/Fixtures/orders.yaml']]]);
@@ -112,9 +159,18 @@ final class BundleTest extends TestCase
     public function testDisablingDefaultExceptionSubscriberLeavesTheExceptionToTheApplication(): void
     {
         $kernel = $this->boot(['enable_default_validation_exception_subscriber' => false]);
+        $factory = $this->observeValidation($kernel);
+        $kernel->getContainer()->get('event_dispatcher')->addListener(KernelEvents::EXCEPTION, static function (ExceptionEvent $event): void {
+            if ($event->getThrowable() instanceof ValidationException) {
+                $event->setResponse(new JsonResponse(['message' => 'Handled by the application'], 400));
+            }
+        }, -64);
 
-        $this->expectException(ValidationException::class);
-        $kernel->handle($this->orderRequest('{}'), HttpKernelInterface::MAIN_REQUEST, false);
+        $response = $kernel->handle($this->orderRequest('{}'));
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame('{"message":"Handled by the application"}', $response->getContent());
+        self::assertSame(1, $factory->builds);
     }
 
     public function testDuplicateSupportsAreRejected(): void
@@ -155,7 +211,7 @@ final class BundleTest extends TestCase
         $kernel->handle($this->orderRequest('{"quantity":2}'), HttpKernelInterface::MAIN_REQUEST, false);
     }
 
-    private function boot(array $config = [], array $supportIds = ['app.order_validation']): TestKernel
+    private function boot(array $config = [], array $supportIds = ['app.order_validation'], bool $useInheritedSupport = false): TestKernel
     {
         $this->kernel = new TestKernel($this->tempDir, $config + [
             'resources' => [
@@ -166,7 +222,7 @@ final class BundleTest extends TestCase
                 ],
             ],
             'enable_default_validation_exception_subscriber' => true,
-        ], $supportIds);
+        ], $supportIds, $useInheritedSupport);
         $this->kernel->boot();
 
         return $this->kernel;
@@ -175,5 +231,13 @@ final class BundleTest extends TestCase
     private function orderRequest(string $body, string $query = ''): Request
     {
         return Request::create('/orders' . $query, 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], $body);
+    }
+
+    private function observeValidation(TestKernel $kernel): CountingValidatorFactory
+    {
+        $factory = new CountingValidatorFactory();
+        $kernel->getContainer()->get('test.service_container')->set(ValidatorFactory::class, $factory);
+
+        return $factory;
     }
 }

@@ -19,11 +19,11 @@ Direct calls to `Validator::validate()` still return `true` or throw. The messag
 2. What the default subscribers validate
 ----------------------------------------
 
-Request validation now skips subrequests, like response validation already did. Responses produced by exception handlers are no longer validated again. A response returned normally by a selected controller is still validated, regardless of its status.
+Request validation now skips subrequests, like response validation already did. Response validation skips responses sent before `kernel.controller`, such as a 401 from an authentication listener, and responses produced by exception handlers. A response returned normally by a selected controller is still validated, regardless of its status.
 
 The default response subscriber skips Symfony streamed and binary file responses. Direct validation of those Symfony responses throws `InvalidArgumentException`. This prevents the PSR bridge from reading the download or running a streaming callback before the response is sent.
 
-Path parameters now use the matching OpenAPI path template for validation. Values that a contract forbids can now be rejected where the earlier version failed to parse the parameters correctly.
+Path parameters now use the matching OpenAPI path template and server prefix. Each parameter is percent-decoded once before validation.
 
 3. Configuration and service wiring
 -----------------------------------

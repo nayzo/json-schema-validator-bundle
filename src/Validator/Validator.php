@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nayzo\JsonSchemaValidatorBundle\Validator;
 
+use cebe\openapi\spec\Server;
 use League\OpenAPIValidation\PSR7\Exception\ValidationFailed;
 use League\OpenAPIValidation\PSR7\OperationAddress;
 use League\OpenAPIValidation\PSR7\PathFinder;
@@ -35,12 +36,14 @@ final class Validator
             throw new \InvalidArgumentException('Unsupported method: ' . $method);
         }
 
+        $pathInfo = $payload instanceof Request ? $payload->getPathInfo() : null;
         $payload = $this->resolvePayload($payload);
         $path = '/' . ltrim($path, '/');
         $schema = $payload instanceof ResponseInterface ? $this->responseValidator->getSchema() : $this->requestValidator->getSchema();
         $operation = new OperationAddress($path, $operationMethod);
 
-        if (null === $schema->paths->getPath($path)) {
+        $exactPath = null !== $schema->paths->getPath($path);
+        if (!$exactPath) {
             // The routed validator needs the OpenAPI template to extract and validate path parameters.
             $operation = (new PathFinder($schema, $path, $operationMethod))->search()[0] ?? $operation;
         }
@@ -49,6 +52,18 @@ final class Validator
             if ($payload instanceof ResponseInterface) {
                 $this->responseValidator->validate($operation, $payload);
             } else {
+                $pathItem = $schema->paths->getPath($operation->path());
+                $operationSpec = $pathItem?->getOperations()[$operationMethod] ?? null;
+                if (null !== $pathItem && null !== $operationSpec) {
+                    $servers = $operationSpec->servers ?: $pathItem->servers ?: $schema->servers;
+                    $serverPaths = array_map(static fn (Server $server): string => rtrim((string) parse_url($server->url, \PHP_URL_PATH), '/'), $servers);
+                    if ($exactPath) {
+                        $serverPaths[] = '';
+                    }
+
+                    $operation = new RequestOperationAddress($operation->path(), $operationMethod, array_values($serverPaths), $pathInfo);
+                }
+
                 $this->requestValidator->validate($operation, $payload);
             }
         } catch (ValidationFailed $exception) {

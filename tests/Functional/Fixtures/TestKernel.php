@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nayzo\JsonSchemaValidatorBundle\Tests\Functional\Fixtures;
 
 use Nayzo\JsonSchemaValidatorBundle\Contract\JsonSchemaValidatorContractInterface;
+use Nayzo\JsonSchemaValidatorBundle\DependencyInjection\ValidationSupportPass;
 use Nayzo\JsonSchemaValidatorBundle\JsonSchemaValidatorBundle;
 use Nayzo\JsonSchemaValidatorBundle\Validator\ValidatorFactory;
 use Psr\Log\NullLogger;
@@ -32,6 +33,7 @@ final class TestKernel extends Kernel
         private readonly string $tempDir,
         private readonly array $validatorConfig,
         private readonly array $supportIds,
+        private readonly bool $useInheritedSupport = false,
     ) {
         parent::__construct('test', false);
     }
@@ -59,6 +61,7 @@ final class TestKernel extends Kernel
     public function createOrder(Request $request): Response
     {
         return match ($request->query->get('result')) {
+            'client_error' => new JsonResponse(['error' => 'Order already exists'], Response::HTTP_CONFLICT),
             'invalid' => new JsonResponse(['id' => 'internal value'], Response::HTTP_CREATED),
             'missing' => throw new NotFoundHttpException(),
             'stream' => new StreamedResponse(static function (): void {
@@ -92,6 +95,12 @@ final class TestKernel extends Kernel
         $services->set('logger', NullLogger::class);
         foreach ($this->supportIds as $id) {
             $services->set($id, OrderValidationSupport::class)->autowire()->autoconfigure();
+        }
+
+        if ($this->useInheritedSupport) {
+            $services->set('app.order_support_base', OrderValidationSupport::class)->autowire()->abstract();
+            $services->set('app.order_support_template')->parent('app.order_support_base')->abstract();
+            $services->set('app.inherited_order_support')->parent('app.order_support_template')->tag(ValidationSupportPass::SUPPORT_TAG);
         }
     }
 

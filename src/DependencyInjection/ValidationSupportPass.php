@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Nayzo\JsonSchemaValidatorBundle\DependencyInjection;
 
 use Nayzo\JsonSchemaValidatorBundle\Configurator\ValidationSubscriberSupportInterface;
+use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 use Symfony\Component\DependencyInjection\Reference;
 
 /**
@@ -26,8 +28,7 @@ final class ValidationSupportPass implements CompilerPassInterface
         $supports = [];
 
         foreach ($container->findTaggedServiceIds(self::SUPPORT_TAG, true) as $id => $tags) {
-            $definition = $container->getDefinition($id);
-            $class = $container->getReflectionClass($definition->getClass(), false)?->getName();
+            $class = $this->resolveSupportClass($container, $id);
 
             if (null === $class || !is_a($class, ValidationSubscriberSupportInterface::class, true)) {
                 throw new \InvalidArgumentException(\sprintf('Validation support service "%s" must implement %s.', $id, ValidationSubscriberSupportInterface::class));
@@ -50,5 +51,24 @@ final class ValidationSupportPass implements CompilerPassInterface
                     ->addMethodCall('setValidationSubscriberSupport', [new Reference($id)]);
             }
         }
+    }
+
+    private function resolveSupportClass(ContainerBuilder $container, string $id): ?string
+    {
+        $definition = $container->getDefinition($id);
+        $visited = [$id => true];
+
+        // This pass runs before Symfony merges child service definitions.
+        while (null === $definition->getClass() && $definition instanceof ChildDefinition) {
+            $parent = $definition->getParent();
+            if (isset($visited[$parent])) {
+                throw new ServiceCircularReferenceException($parent, [...array_keys($visited), $parent]);
+            }
+
+            $visited[$parent] = true;
+            $definition = $container->findDefinition($parent);
+        }
+
+        return $container->getReflectionClass($definition->getClass(), false)?->getName();
     }
 }

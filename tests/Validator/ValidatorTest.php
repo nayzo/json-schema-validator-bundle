@@ -63,11 +63,48 @@ final class ValidatorTest extends TestCase
         yield 'invalid field type' => ['/orders', 'POST', '{"quantity":"two"}'];
         yield 'unknown path' => ['/other', 'POST', '{"quantity":2}'];
         yield 'invalid path parameter' => ['/orders/0', 'GET', ''];
+        yield 'double encoded path parameter' => ['/orders/%2534%2532', 'GET', ''];
     }
 
     public function testValidPathParameter(): void
     {
         self::assertTrue($this->ordersValidator()->validate(Request::create('/orders/42'), '/orders/42', 'GET'));
+    }
+
+    public function testPercentEncodedPathParameter(): void
+    {
+        $request = Request::create('/orders/%34%32');
+
+        self::assertTrue($this->ordersValidator()->validate($request, $request->getPathInfo(), $request->getMethod()));
+    }
+
+    public function testSymfonyApplicationBaseUrlIsNotPartOfTheContractPath(): void
+    {
+        $request = Request::create('/shop/index.php/orders/42', server: [
+            'SCRIPT_NAME' => '/shop/index.php',
+            'SCRIPT_FILENAME' => '/var/www/shop/index.php',
+        ]);
+
+        self::assertSame('/shop/index.php', $request->getBaseUrl());
+        self::assertTrue($this->ordersValidator()->validate($request, $request->getPathInfo(), $request->getMethod()));
+    }
+
+    public function testPathParameterAfterServerPrefix(): void
+    {
+        $validator = (new ValidatorFactory())->build(__DIR__ . '/../Fixtures/prefixed-orders.yaml');
+        $path = '/orders/0/orders/42';
+
+        self::assertTrue($validator->validate(new ServerRequest('GET', $path), $path, 'GET'));
+    }
+
+    public function testServerPrefixDoesNotSupplyThePathParameter(): void
+    {
+        $validator = (new ValidatorFactory())->build(__DIR__ . '/../Fixtures/prefixed-orders.yaml');
+        $path = '/orders/42/orders/0';
+
+        $this->expectException(ValidationException::class);
+
+        $validator->validate(new ServerRequest('GET', $path), $path, 'GET');
     }
 
     public function testInvalidResponseHasItsOwnException(): void
