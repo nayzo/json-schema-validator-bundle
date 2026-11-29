@@ -6,7 +6,7 @@ namespace Nayzo\JsonSchemaValidatorBundle\Contract;
 
 class JsonSchemaValidatorContract implements JsonSchemaValidatorContractInterface
 {
-    public function __construct(private string $contractFile)
+    public function __construct(private readonly string $contractFile)
     {
     }
 
